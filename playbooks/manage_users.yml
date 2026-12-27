@@ -2,7 +2,7 @@
 - name: Manage Linux user accounts from CSV
   hosts: all
   become: true
-  gather_facts: false
+  gather_facts: true
 
   vars:
     users_csv: "{{ playbook_dir }}/../data/users.csv"
@@ -11,4 +11,62 @@
 
     - name: Read user records from CSV
       ansible.builtin.set_fact:
-        user_records: "{{ lookup('file', users_csv) | community.general.from_csv }}"
+        user_records: "{{ lookup('ansible.builtin.file', users_csv) | from_csv }}"
+      delegate_to: localhost
+      run_once: true
+
+    - name: Validate user records
+      ansible.builtin.assert:
+        that:
+          - item.username is match('^[a-z_][a-z0-9_-]*[$]?$')
+          - item.state == 'present'
+          - item.groups | length > 0
+          - item.login_shell in ['/bin/bash', '/bin/sh', '/sbin/nologin']
+          - item.sudo_profile in ['none', 'linux_admin']
+          - item.public_key_file | length > 0
+          - lookup('ansible.builtin.file', playbook_dir + '/../' + item.public_key_file) is match('^(ssh-ed25519|ssh-rsa|ecdsa-sha2-) ')
+        fail_msg: "Invalid user record: {{ item.username }}"
+        success_msg: "User record validated: {{ item.username }}"
+      loop: "{{ user_records }}"
+      run_once: true
+      delegate_to: localhost
+
+    - name: Create supplementary groups
+      ansible.builtin.group:
+        name: "{{ item.groups }}"
+        state: present
+      loop: "{{ user_records }}"
+      when: item.state == 'present'
+
+    - name: Create or maintain Linux users
+      ansible.builtin.user:
+        name: "{{ item.username }}"
+        comment: "{{ item.full_name }}"
+        state: present
+        create_home: true
+        shell: "{{ item.login_shell }}"
+        password: "!"
+        groups: "{{ item.groups }}"
+        append: true
+      loop: "{{ user_records }}"
+      when: item.state == 'present'
+
+    - name: Create SSH directory
+      ansible.builtin.file:
+        path: "/home/{{ item.username }}/.ssh"
+        state: directory
+        owner: "{{ item.username }}"
+        group: root
+        mode: "0700"
+      loop: "{{ user_records }}"
+      when: item.state == 'present'
+
+    - name: Install SSH public key
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.file', playbook_dir + '/../' + item.public_key_file) }}"
+        dest: "/home/{{ item.username }}/.ssh/authorized_keys"
+        owner: "{{ item.username }}"
+        group: root
+        mode: "0600"
+      loop: "{{ user_records }}"
+      when: item.state == 'present'
