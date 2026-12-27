@@ -9,10 +9,20 @@
 
   tasks:
 
-    - name: Read user records from CSV
-      ansible.builtin.set_fact:
-        user_records: "{{ lookup('ansible.builtin.file', users_csv) | from_csv }}"
+    - name: Convert CSV records to JSON
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../tests/csv_to_json.py"
+          - "{{ users_csv }}"
+      register: csv_json
+      changed_when: false
       delegate_to: localhost
+      run_once: true
+
+    - name: Load user records
+      ansible.builtin.set_fact:
+        user_records: "{{ csv_json.stdout | from_json }}"
       run_once: true
 
     - name: Validate user records
