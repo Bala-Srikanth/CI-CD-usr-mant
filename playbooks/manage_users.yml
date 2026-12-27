@@ -1,0 +1,14 @@
+---
+- name: Manage Linux user accounts from CSV
+  hosts: all
+  become: true
+  gather_facts: false
+
+  vars:
+    users_csv: "{{ playbook_dir }}/../data/users.csv"
+
+  tasks:
+
+    - name: Read user records from CSV
+      ansible.builtin.set_fact:
+        user_records: "{{ lookup('file', users_csv) | community.general.from_csv }}"
