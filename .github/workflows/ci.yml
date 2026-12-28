@@ -47,9 +47,9 @@ jobs:
           ansible-playbook --syntax-check \
             playbooks/manage_users.yml
 
-  # ==========================================
+  # ===========================================
   # CD - Continuous Deployment
-  # ==========================================
+  # ===========================================
   deploy:
     name: Deploy Through AWX
     needs: ci
