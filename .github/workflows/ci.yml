@@ -58,7 +58,8 @@ jobs:
     # PRs and manual workflow_dispatch runs perform CI only.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
-    runs-on: self-hosted
+    # GitHub-hosted runner
+    runs-on: ubuntu-latest
 
     # Existing GitHub Environment with colleague approval.
     environment:
