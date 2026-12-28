@@ -31,7 +31,7 @@
       ansible.builtin.assert:
         that:
           - item.username is match('^[a-z_][a-z0-9_-]*[$]?$')
-          - item.state in ['present', 'disabled']
+          - item.state in ['present', 'disabled', 'absent']
           - item.groups | length > 0
           - item.login_shell in ['/bin/bash', '/sbin/nologin']
           - item.sudo_profile in ['none', 'linux_admin']
@@ -41,14 +41,13 @@
       become: false
       run_once: true
 
-    - name: Create supplementary groups
+    - name: Create supplementary groups for present users
       ansible.builtin.group:
         name: "{{ group_name }}"
         state: present
       loop: "{{ user_records | selectattr('state', 'equalto', 'present') | map(attribute='groups') | flatten | unique }}"
       loop_control:
         loop_var: group_name
-      when: user_records | selectattr('state', 'equalto', 'present') | list | length > 0
 
     - name: Create or update Linux users
       ansible.builtin.user:
@@ -83,7 +82,7 @@
       loop: "{{ user_records }}"
       when: item.state == 'present'
 
-    - name: Disable Linux user password authentication
+    - name: Lock disabled user password
       ansible.builtin.user:
         name: "{{ item.username }}"
         password_lock: true
@@ -126,3 +125,33 @@
         fail_msg: "User {{ item.item.username }} is not properly disabled"
       loop: "{{ disabled_user_check.results | selectattr('skipped', 'undefined') | list }}"
       when: user_records | selectattr('state', 'equalto', 'disabled') | list | length > 0
+
+    # ABSENT LIFECYCLE
+
+    - name: Remove Linux user account and retain home directory
+      ansible.builtin.user:
+        name: "{{ item.username }}"
+        state: absent
+        remove: false
+      loop: "{{ user_records }}"
+      when: item.state == 'absent'
+
+    - name: Verify absent users no longer exist
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - "{{ item.username }}"
+      register: absent_user_check
+      changed_when: false
+      failed_when: false
+      loop: "{{ user_records }}"
+      when: item.state == 'absent'
+
+    - name: Assert absent users are removed from passwd database
+      ansible.builtin.assert:
+        that:
+          - item.rc != 0
+        fail_msg: "User {{ item.item.username }} still exists"
+      loop: "{{ absent_user_check.results | selectattr('skipped', 'undefined') | list }}"
+      when: user_records | selectattr('state', 'equalto', 'absent') | list | length > 0

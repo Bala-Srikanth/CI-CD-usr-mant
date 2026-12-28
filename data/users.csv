@@ -1,2 +1,2 @@
 username,full_name,state,groups,sudo_profile,login_shell,public_key_file
-ravi,Ravi Kumar,disabled,developers,none,/sbin/nologin,keys/ravi.pub
+ravi,Ravi Kumar,absent,developers,none,/sbin/nologin,keys/ravi.pub
