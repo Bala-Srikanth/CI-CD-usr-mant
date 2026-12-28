@@ -92,8 +92,8 @@ jobs:
             "${AWX_URL}/api/v2/job_templates/${AWX_JOB_TEMPLATE_ID}/launch/" \
             -d '{
               "extra_vars": {
-                "lifecycle_approval": true,
-                "lifecycle_dry_run": false
+                "lifecycle_approval": "true",
+                "lifecycle_dry_run": "false"
               }
             }'
 
