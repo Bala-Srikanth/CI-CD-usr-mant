@@ -1,8 +1,8 @@
 ---
-- name: Manage Linux user accounts from CSV
-  hosts: all
+- name: Linux User Lifecycle Management
+  hosts: linux_targets
   become: true
-  gather_facts: true
+  gather_facts: false
 
   vars:
     users_csv: "{{ playbook_dir }}/../data/users.csv"
@@ -25,31 +25,32 @@
       ansible.builtin.set_fact:
         user_records: "{{ csv_json.stdout | from_json }}"
       run_once: true
+      become: false
 
-    - name: Validate user records
+    - name: Validate user lifecycle records
       ansible.builtin.assert:
         that:
           - item.username is match('^[a-z_][a-z0-9_-]*[$]?$')
-          - item.state == 'present'
+          - item.state in ['present', 'disabled']
           - item.groups | length > 0
-          - item.login_shell in ['/bin/bash', '/bin/sh', '/sbin/nologin']
+          - item.login_shell in ['/bin/bash', '/sbin/nologin']
           - item.sudo_profile in ['none', 'linux_admin']
-          - item.public_key_file | length > 0
-          - lookup('ansible.builtin.file', playbook_dir + '/../' + item.public_key_file) is match('^(ssh-ed25519|ssh-rsa|ecdsa-sha2-) ')
-        fail_msg: "Invalid user record: {{ item.username }}"
-        success_msg: "User record validated: {{ item.username }}"
+        fail_msg: "Invalid lifecycle record for {{ item.username }}"
       loop: "{{ user_records }}"
-      run_once: true
       delegate_to: localhost
+      become: false
+      run_once: true
 
     - name: Create supplementary groups
       ansible.builtin.group:
-        name: "{{ item.groups }}"
+        name: "{{ group_name }}"
         state: present
-      loop: "{{ user_records }}"
-      when: item.state == 'present'
+      loop: "{{ user_records | selectattr('state', 'equalto', 'present') | map(attribute='groups') | flatten | unique }}"
+      loop_control:
+        loop_var: group_name
+      when: user_records | selectattr('state', 'equalto', 'present') | list | length > 0
 
-    - name: Create or maintain Linux users
+    - name: Create or update Linux users
       ansible.builtin.user:
         name: "{{ item.username }}"
         comment: "{{ item.full_name }}"
@@ -68,16 +69,60 @@
         state: directory
         owner: "{{ item.username }}"
         group: root
-        mode: "0700"
+        mode: '0700'
       loop: "{{ user_records }}"
       when: item.state == 'present'
 
-    - name: Install SSH public key
+    - name: Install managed SSH public key
       ansible.builtin.copy:
-        content: "{{ lookup('ansible.builtin.file', playbook_dir + '/../' + item.public_key_file) }}"
+        src: "{{ playbook_dir }}/../{{ item.public_key_file }}"
         dest: "/home/{{ item.username }}/.ssh/authorized_keys"
         owner: "{{ item.username }}"
         group: root
-        mode: "0600"
+        mode: '0600'
       loop: "{{ user_records }}"
       when: item.state == 'present'
+
+    - name: Disable Linux user password authentication
+      ansible.builtin.user:
+        name: "{{ item.username }}"
+        password_lock: true
+      loop: "{{ user_records }}"
+      when: item.state == 'disabled'
+
+    - name: Revoke managed SSH public key
+      ansible.builtin.copy:
+        content: ""
+        dest: "/home/{{ item.username }}/.ssh/authorized_keys"
+        owner: "{{ item.username }}"
+        group: root
+        mode: '0600'
+      loop: "{{ user_records }}"
+      when: item.state == 'disabled'
+
+    - name: Set disabled user login shell
+      ansible.builtin.user:
+        name: "{{ item.username }}"
+        shell: /sbin/nologin
+        state: present
+      loop: "{{ user_records }}"
+      when: item.state == 'disabled'
+
+    - name: Verify disabled users remain present
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - "{{ item.username }}"
+      register: disabled_user_check
+      changed_when: false
+      loop: "{{ user_records }}"
+      when: item.state == 'disabled'
+
+    - name: Verify disabled users have nologin shell
+      ansible.builtin.assert:
+        that:
+          - item.stdout.split(':')[-1] == '/sbin/nologin'
+        fail_msg: "User {{ item.item.username }} is not properly disabled"
+      loop: "{{ disabled_user_check.results | selectattr('skipped', 'undefined') | list }}"
+      when: user_records | selectattr('state', 'equalto', 'disabled') | list | length > 0
